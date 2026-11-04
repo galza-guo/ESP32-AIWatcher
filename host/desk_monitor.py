@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import math
 import os
 import struct
 import sys
@@ -50,7 +51,7 @@ def _read_int(path: Path) -> int | None:
         return None
     try:
         return int(raw.strip().split()[0])
-    except (TypeError, ValueError):
+    except (IndexError, TypeError, ValueError):
         return None
 
 
@@ -78,9 +79,9 @@ def mem_percent() -> float | None:
             available = int(line.split()[1])
         if total is not None and available is not None:
             break
-    if not total:
+    if not total or available is None:
         return None
-    return max(0.0, min(100.0, 100.0 * (1.0 - (available or 0) / total)))
+    return max(0.0, min(100.0, 100.0 * (1.0 - available / total)))
 
 
 def hwmon_map() -> dict[str, Path]:
@@ -122,6 +123,21 @@ def fan_rpm(hwmons: dict[str, Path]) -> float | None:
     return None if rpm is None else float(rpm)
 
 
+def usage_number(value: object) -> float:
+    """Malformed provider counters must not stop the system/serial collector."""
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        number = float(value)
+        return number if math.isfinite(number) and number >= 0 else 0.0
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+
+
+def usage_rows(value: object) -> list[dict]:
+    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
 def grok_today_usd() -> float | None:
     if not GROK_SESSIONS.is_dir():
         return None
@@ -138,9 +154,11 @@ def grok_today_usd() -> float | None:
             continue
         if not isinstance(data, dict):
             continue
-        session = data.get("session") or {}
+        session = data.get("session")
+        if not isinstance(session, dict):
+            continue
         ticks = session.get("costUsdTicks")
-        if not isinstance(ticks, (int, float)):
+        if not isinstance(ticks, (int, float)) or isinstance(ticks, bool) or not math.isfinite(ticks) or ticks < 0:
             continue
         updated = str(data.get("updatedAt") or "")[:10]
         if updated != today:
@@ -166,24 +184,24 @@ def load_ai() -> dict[str, Any]:
             except json.JSONDecodeError:
                 data = {}
         limits = []
-        for row in data.get("limits") or []:
+        for row in usage_rows(data.get("limits")):
             if not isinstance(row, dict):
                 continue
             limits.append(
                 {
                     "label": row.get("title") or row.get("label") or "Limit",
-                    "percent": float(row.get("percent") or 0),
+                    "percent": min(100.0, usage_number(row.get("percent"))),
                     "resetsAt": row.get("resetsAt"),
                 }
             )
         recent = []
-        for row in data.get("recentDays") or []:
+        for row in usage_rows(data.get("recentDays")):
             if not isinstance(row, dict):
                 continue
             recent.append(
                 {
                     "date": row.get("date"),
-                    "value": float(row.get("messageCount") or 0),
+                    "value": usage_number(row.get("messageCount")),
                 }
             )
         extra: dict[str, Any] = {}
@@ -198,9 +216,9 @@ def load_ai() -> dict[str, Any]:
                 "name": data.get("name") or AI_LABELS[agent_id],
                 "ready": bool(data.get("ready")),
                 "tier": data.get("tierLabel") or "",
-                "todayTokens": int(data.get("todayTotalTokens") or 0),
-                "todayPrompts": int(data.get("todayPrompts") or 0),
-                "todaySessions": int(data.get("todaySessions") or 0),
+                "todayTokens": int(usage_number(data.get("todayTotalTokens"))),
+                "todayPrompts": int(usage_number(data.get("todayPrompts"))),
+                "todaySessions": int(usage_number(data.get("todaySessions"))),
                 "limits": limits,
                 "recent": recent,
                 "updatedAt": data.get("updatedAt"),

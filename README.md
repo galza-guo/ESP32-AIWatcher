@@ -115,3 +115,10 @@ incremental rendering. Physical display timing still requires hardware testing.
 Built with [LovyanGFX](https://github.com/lovyan03/LovyanGFX),
 [ArduinoJson](https://github.com/bblanchon/ArduinoJson), and
 [PlatformIO](https://github.com/platformio/platformio-core).
+
+Collector regression tests use temporary usage/session files and captured system
+metrics; they do not inspect personal AI history or require Linux `/proc` on the
+test host. Malformed provider counters/rows now degrade to safe defaults rather
+than stopping all display updates, and a missing memory-availability reading is
+unknown rather than100% used. The2026-11-04 suite has14 passing tests; no firmware
+was flashed and physical display/serial acceptance remains hardware-only.
